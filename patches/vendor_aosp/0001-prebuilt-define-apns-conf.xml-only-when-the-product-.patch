@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nanairo8890 <nanairo8890@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 14:15:56 -0300
+Subject: [PATCH 1/2] prebuilt: define apns-conf.xml only when the product
+ packages it
+
+Android.mk always defined the module, also for products such as
+aosp_arm64 that copy another list to product/etc/apns-conf.xml. The same
+path then had two rules and the build stopped.
+---
+ prebuilt/common/Android.mk | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/prebuilt/common/Android.mk b/prebuilt/common/Android.mk
+index 66593ec..db7a582 100644
+--- a/prebuilt/common/Android.mk
++++ b/prebuilt/common/Android.mk
+@@ -7,6 +7,8 @@ LOCAL_PATH := $(call my-dir)
+ # module at that system path too would be a duplicate install.
+ # In the case where $(CUSTOM_APNS_FILE) is defined, the content of $(CUSTOM_APNS_FILE)
+ # is added or replaced to the $(DEFAULT_APNS_FILE).
++# Products that copy their own list to the same path do not package this module.
++ifneq ($(filter apns-conf.xml,$(PRODUCT_PACKAGES)),)
+ include $(CLEAR_VARS)
+ 
+ LOCAL_MODULE := apns-conf.xml
+@@ -31,3 +33,5 @@ endif
+ LOCAL_PREBUILT_MODULE_FILE := $(FINAL_APNS_FILE)
+ 
+ include $(BUILD_PREBUILT)
++
++endif # apns-conf.xml in PRODUCT_PACKAGES

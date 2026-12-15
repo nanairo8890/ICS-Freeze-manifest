@@ -1,0 +1,608 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nanairo8890 <nanairo8890@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 14:16:25 -0300
+Subject: [PATCH] sepolicy: build the HyperOS port with Android 17
+
+On top of sepolicy/hyperos by LF52406 (commit 9308678f92c0):
+
+- Drop what mondrian, sm8450-common and system/sepolicy already declare.
+- Keep the Android 17 labels of /sys/power/mem_sleep and
+  /sys/class/typec, and give the same domains access to them.
+- Exclude every isolated app (isolated_app_all), as sepolicy_test asks.
+- Drop access that installed apps and the shell do not need.
+- Give persist.sys.pe.touch_high_polling_rate its own type, so that
+  touch_polling can read it without access to system_prop.
+- Run the Qualcomm telephony apps (IMS, QtiTelephony) in
+  vendor_qtelephony, as HyperOS does. Without it they could not reach
+  the radio services while enforcing.
+---
+ BoardConfig.mk                                |   3 +
+ sepolicy/hyperos/file_contexts                |  65 -----------
+ sepolicy/hyperos/genfs_contexts               |   4 -
+ sepolicy/hyperos/hwservice_contexts           |   3 -
+ sepolicy/hyperos/hyperos.te                   | 101 ++++--------------
+ sepolicy/hyperos/vendor_qtelephony.te         |   8 ++
+ sepolicy/system_ext/private/property_contexts |   1 +
+ sepolicy/system_ext/private/seapp_contexts    |   3 +
+ sepolicy/system_ext/private/system_app.te     |   1 +
+ .../system_ext/private/vendor_qtelephony.te   |  15 +++
+ sepolicy/system_ext/public/property.te        |   1 +
+ .../system_ext/public/vendor_qtelephony.te    |   1 +
+ sepolicy/vendor/touch_polling.te              |   4 +-
+ 13 files changed, 58 insertions(+), 152 deletions(-)
+ create mode 100644 sepolicy/hyperos/vendor_qtelephony.te
+ create mode 100644 sepolicy/system_ext/private/property_contexts
+ create mode 100644 sepolicy/system_ext/private/seapp_contexts
+ create mode 100644 sepolicy/system_ext/private/system_app.te
+ create mode 100644 sepolicy/system_ext/private/vendor_qtelephony.te
+ create mode 100644 sepolicy/system_ext/public/property.te
+ create mode 100644 sepolicy/system_ext/public/vendor_qtelephony.te
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 3ff5bcc..324e737 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -115,6 +115,9 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+ # Labels written by hand (NFC, fingerprint on display): the generator rewrites
+ # sepolicy/vendor/file_contexts.
+ BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/source
++BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/hyperos
++SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/system_ext/public
++SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/system_ext/private
+ 
+ # Proprietary files
+ include vendor/xiaomi/mondrian/BoardConfigVendor.mk
+diff --git a/sepolicy/hyperos/file_contexts b/sepolicy/hyperos/file_contexts
+index 74f29b4..efea62c 100644
+--- a/sepolicy/hyperos/file_contexts
++++ b/sepolicy/hyperos/file_contexts
+@@ -10,7 +10,6 @@
+ /(vendor|system/vendor)/bin/hw/android\.hardware\.camera\.provider@2\.[0-9]+-external-service          u:object_r:hal_camera_default_exec:s0
+ /(vendor|sustem/vendor)/bin/hw/android\.hardware\.confirmationui@1\.0-service u:object_r:hal_confirmationui_default_exec:s0
+ /(vendor|system/vendor)/bin/hw/vendor\.xiaomi\.uwb@1\.0-service            u:object_r:hal_uwb_default_exec:s0
+-/(vendor|system/vendor)/bin/hw/vendor\.dolby\.hardware\.dms@2\.0-service       u:object_r:hal_dms_default_exec:s0
+ /(vendor|system/vendor)/bin/hw/vendor\.xiaomi\.hw\.touchfeature@1\.0-service   u:object_r:hal_touchfeature_xiaomi_default_exec:s0
+ /(vendor|system/vendor)/bin/touch_raw                                   u:object_r:touchreport_exec:s0
+ /(vendor|system/vendor)/bin/touch_delta                                 u:object_r:touchreport_exec:s0
+@@ -111,7 +110,6 @@
+ /(vendor|system/vendor)/bin/hw/vendor\.xiaomi\.hardware\.dtool@1\.0-service                 u:object_r:vendor_dtool_exec:s0
+ /(vendor|system/vendor)/bin/mrmd     u:object_r:hal_mrm_default_exec:s0
+ /(vendor|system/vendor)/bin/mifaced@1.0     u:object_r:hal_miface_default_exec:s0
+-/(vendor|system/vendor)/bin/mi_thermald              		u:object_r:mi_thermald_exec:s0
+ /(vendor|system/vendor)/bin/fidoca     u:object_r:hal_mfidoca_default_exec:s0
+ /(vendor|system/vendor)/bin/mlipayd     u:object_r:hal_mlipay_default_exec:s0
+ /(vendor|system/vendor)/bin/mlipayd@1.1     u:object_r:hal_mlipay_default_exec:s0
+@@ -170,7 +168,6 @@
+ /dev/at_.*                                      u:object_r:vendor_at_device:s0
+ /dev/cvp*                                       u:object_r:video_device:s0
+ /dev/qbt.*                            u:object_r:vendor_qbt_device:s0
+-/odm/lib(64)?/libmiocr\.so               u:object_r:same_process_hal_file:s0
+ /data/uwb(/.*)?        u:object_r:uwb_data_file:s0
+ /dev/jpeg[0-9]*                                 u:object_r:video_device:s0
+ /dev/msm_.*                                     u:object_r:audio_device:s0
+@@ -184,103 +181,49 @@
+ /vendor/lib(64)?/hw/android\.hardware\.graphics\.mapper@2\.0-impl-qti-display\.so   u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapper@1\.0\.so   u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapper@1\.1\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapper@2\.0\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapperextensions@1\.0\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapperextensions@1\.1\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapperextensions@1\.2\.so   u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/hw/android\.hardware\.graphics\.mapper@3\.0-impl-qti-display\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapper@3\.0\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/hw/android\.hardware\.graphics\.mapper@4\.0-impl-qti-display\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.display\.mapper@4\.0\.so   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libcamxexternalformatutils\.so                    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libgralloccore\.so        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libgrallocutils\.so       u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqdMetaData\.so         u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libgralloc\.qti\.so       u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqservice\.so           u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqdutils\.so            u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libadreno_utils\.so       u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libgsl\.so                u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libvmmem\.so              u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/hw/vulkan\.adreno\.so         u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libEGL_adreno\.so             u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libGLESv1_CM_adreno\.so       u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libGLESv2_adreno\.so          u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libadreno_app_profiles\.so    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libgpudataproducer\.so        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/egl/libq3dtools_esx\.so       u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/egl/libVkLayer_ADRENO_qprofiler\.so        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libdrmutils\.so           u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libdrm\.so                u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libTimeService\.so        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libtime_genoff\.so        u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhbtpitsjni\.so          u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhbtpdbgclientjni\.so    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhbtpjni\.so             u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libvndfwk_detect_jni\.qti\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqti_vndfwk_detect\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libvndfwk_detect_jni\.qti_vendor\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqti_vndfwk_detect_vendor\.so             u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libnpu\.so                           u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhta_controller\.so                u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhta_hexagon_runtime\.so           u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/unnhal-acc-hta\.so                   u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libRSDriver_adreno\.so     u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libCB\.so                  u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libllvm-qgl\.so            u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libbccQTI\.so              u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libllvm-qcom\.so           u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/librs_adreno\.so           u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/librs_adreno_sha1\.so      u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libqti-perfd-client\.so    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libimsmedia_jni\.so        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libllvm-glnext\.so                 u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libadreno_compiler_core\.so        u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libadreno_compiler_gfx\.so         u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libOpenCL\.so              u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libq3dtools_adreno\.so     u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libadreno_compiler_cl\.so  u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libkernelmanager\.so       u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libkcl\.so                 u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libadsprpc\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libcdsprpc\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libsdsprpc\.so             u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libmdsprpc\.so             u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor.qti.hardware.dsp@1.0\.so     u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libfastcvdsp_stub\.so      u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libfastcvadsp_stub\.so     u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libfastcvopt\.so           u:object_r:same_process_hal_file:s0
+ /vendor/dsp(/.*)?                    u:object_r:adsprpcd_file:s0
+ /dev/hidraw[0-5]                      u:object_r:vendor_qvr_hidraw_device:s0
+ /vendor/lib(64)?/libmmi_jni\.so             u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/liblistenjni\.so          u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/liblistensoundmodel2\.so  u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor.qti.qspmhal@1.0\.so  u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.perf@2\.0\.so    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.perf@2\.1\.so    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.perf@2\.2\.so    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/vendor\.qti\.hardware\.perf@2\.3\.so    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/hw/gralloc\.lahaina\.so                               u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/hw/vulkan\.lahaina\.so                                u:object_r:same_process_hal_file:s0
+ /mnt/rescue(/.*)?                       u:object_r:cache_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libcalculator_skel\.so                   u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libsnpe_dsp_v65_domains_v2_skel\.so      u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libsnpe_dsp_v66_domains_v2_skel\.so      u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libsnpe_dsp_v68_domains_v3_skel\.so      u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libSnpeHtpV68Skel\.so                    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libSnpeDspV65Skel\.so                    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libSnpeDspV66Skel\.so                    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libSnpeHtpV73Skel\.so                    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libSnpeHtpV69Skel\.so            	    u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libcalculator\.so                                  u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libcalculator_htp\.so                              u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libc\+\+_shared\.so                                u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libhta\.so                                         u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libPlatformValidatorShared\.so                     u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libSNPE\.so                                        u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libSnpeGpu\.so                                     u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libsnpe_dsp_domains_v2\.so                         u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libsnpe_dsp_domains_v3\.so                         u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libSnpeHtpPrepare\.so                              u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libSnpeHtpV68Stub\.so                              u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libSnpeDspV65Stub\.so                              u:object_r:same_process_hal_file:s0
+@@ -288,18 +231,11 @@
+ /vendor/lib(64)?/libSnpeHta\.so                                     u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libSnpeHtpV73Stub\.so                              u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libhta_hexagon_runtime_snpe\.so                    u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libSnpeHtpV69Stub\.so                              u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libQnnHtp\.so                               u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libQnnHtpV69Stub\.so                        u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libQnnHtpPrepare\.so                        u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/libQnnHtpV69\.so                            u:object_r:same_process_hal_file:s0
+ /vendor/lib(64)?/rfsa/adsp/libQnnHtpV69Skel\.so              u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libmialgo_basic_cdsp_skel\.so            u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/rfsa/adsp/libmialgo_slow_motion_cdsp_skel\.so      u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libmialgo_utils\.so                                u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libxmi_slow_motion_mein\.so                        u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libomp\.so                                         u:object_r:same_process_hal_file:s0
+-/vendor/lib(64)?/libmialgo_ai_vision\.so                            u:object_r:same_process_hal_file:s0
+ /dev/subsys_.*                                  u:object_r:vendor_ssr_device:s0
+ /dev/ufs-bsg.*                                   u:object_r:vendor_bsg_device:s0
+ /sys/devices(/platform)?/soc/soc:qcom,l3-cpu[0-9]/devfreq/soc:qcom,l3-cpu[0-9](/.*)? u:object_r:vendor_sysfs_devfreq:s0
+@@ -871,7 +807,6 @@
+ /dev/socket/ssgtzd_opener                       u:object_r:vendor_ssgtzd_opener_socket:s0
+ /vendor/bin/qesdk-manager                                                          u:object_r:vendor_hal_qesdhal_default_exec:s0
+ /sys/kernel/cam-i2c-flash                  u:object_r:vendor_sysfs_i2c_flash:s0
+-/vendor/bin/hw/dolbycodec2  u:object_r:vendorcodec_exec:s0
+ /dev/socket/ipacm_log_file                      u:object_r:vendor_ipacm_socket:s0
+ /dev/dma_heap/qcom,sp-hlos              u:object_r:vendor_dmabuf_sp_hlos_heap_device:s0
+ /dev/dma_heap/qcom,qseecom              u:object_r:vendor_dmabuf_qseecom_heap_device:s0
+diff --git a/sepolicy/hyperos/genfs_contexts b/sepolicy/hyperos/genfs_contexts
+index 8b901f6..db42476 100644
+--- a/sepolicy/hyperos/genfs_contexts
++++ b/sepolicy/hyperos/genfs_contexts
+@@ -275,7 +275,6 @@ genfscon sysfs /devices/virtual/touch/touch_dev/touch_thp_rx_num u:object_r:sysf
+ genfscon sysfs /devices/virtual/touch/touch_dev/touch_thp_tx_num u:object_r:sysfs_touch_hostprocess:s0
+ genfscon sysfs /devices/virtual/touch/touch_dev/touch_thp_smooth u:object_r:sysfs_touch_hostprocess:s0
+ genfscon sysfs /devices/virtual/touch/touch_dev/palm_sensor_data u:object_r:sysfs_tp_virtual_prox:s0
+-genfscon sysfs /devices/virtual/touch/touch_dev/fod_press_status u:object_r:sysfs_tp_fodstatus:s0
+ genfscon sysfs /devices/virtual/workqueue/kgsl-workqueue/cpumask u:object_r:vendor_sysfs_kgsl:s0
+ genfscon sysfs /kernel/msm_performance/parameters/evnt_gplaf_pid u:object_r:vendor_sysfs_msm_perf:s0
+ genfscon sysfs /kernel/msm_performance/parameters/splh_sample_ms u:object_r:vendor_sysfs_msm_perf:s0
+@@ -316,7 +315,6 @@ genfscon sysfs /kernel/msm_performance/notify/top_load_cluster u:object_r:vendor
+ genfscon sysfs /devices/platform/soc/soc:qfprom@0/feat_conf_m7 u:object_r:vendor_sysfs_qfprom:s0
+ genfscon sysfs /devices/platform/soc/17110040.qcom,wcn6750/net u:object_r:sysfs_net:s0
+ genfscon sysfs /devices/virtual/touch/touch_dev/touch_thp_cmd u:object_r:sysfs_touch_hostprocess:s0
+-genfscon sysfs /devices/virtual/touch/touch_dev/suspend_state u:object_r:sysfs_touch_suspend:s0
+ genfscon sysfs /devices/platform/soc/soc:qcom,l3-cpu0/devfreq u:object_r:vendor_sysfs_devfreq:s0
+ genfscon sysfs /devices/platform/soc/soc:qcom,l3-cpu2/devfreq u:object_r:vendor_sysfs_devfreq:s0
+ genfscon sysfs /devices/platform/soc/soc:qcom,l3-cpu4/devfreq u:object_r:vendor_sysfs_devfreq:s0
+@@ -432,7 +430,6 @@ genfscon sysfs /kernel/boot_slpi u:object_r:vendor_sysfs_slpi:s0
+ genfscon sysfs /bus/spmi/devices u:object_r:vendor_sysfs_spmi_dev:s0
+ genfscon sysfs /kernel/wcd_cpe0 u:object_r:vendor_sysfs_audio:s0
+ genfscon sysfs /module/diagchar u:object_r:vendor_sysfs_diag:s0
+-genfscon sysfs /power/mem_sleep u:object_r:vendor_sysfs_suspend:s0
+ genfscon sysfs /class/lcd_bias u:object_r:vendor_sysfs_lcd:s0
+ genfscon sysfs /bus/msm_subsys u:object_r:vendor_sysfs_ssr:s0
+ genfscon sysfs /android_touch u:object_r:vendor_sysfs_touch:s0
+@@ -440,7 +437,6 @@ genfscon sysfs /class/devfreq u:object_r:vendor_sysfs_devfreq:s0
+ genfscon sysfs /class/thermal u:object_r:sysfs_thermal:s0
+ genfscon sysfs /class/sensors u:object_r:vendor_sysfs_sensors:s0
+ genfscon sysfs /devices/soc0 u:object_r:vendor_sysfs_soc:s0
+-genfscon sysfs /class/typec u:object_r:vendor_sysfs_usb_c:s0
+ genfscon sysfs /class/kgsl u:object_r:vendor_sysfs_kgsl:s0
+ genfscon sysfs /class/uio u:object_r:sysfs_uio:s0
+ genfscon sysfs /bus/esoc u:object_r:vendor_sysfs_esoc:s0
+diff --git a/sepolicy/hyperos/hwservice_contexts b/sepolicy/hyperos/hwservice_contexts
+index 8cb0957..e6f453b 100644
+--- a/sepolicy/hyperos/hwservice_contexts
++++ b/sepolicy/hyperos/hwservice_contexts
+@@ -1,6 +1,5 @@
+ # Ported from the HyperOS OS3.0.8.0 vendor policy of mondrian by
+ # tools/sepolicy_port (port.py and emit.py); do not edit by hand.
+-vendor.dolby.hardware.dms::IDms          u:object_r:hal_dms_hwservice:s0
+ vendor.xiaomi.hw.touchfeature::ITouchFeature           u:object_r:hal_touchfeature_xiaomi_hwservice:s0
+ com.qualcomm.qti.ant::IAntHci                                   u:object_r:hal_bluetooth_hwservice:s0
+ com.dsi.ant::IAnt                                               u:object_r:hal_bluetooth_hwservice:s0
+@@ -80,8 +79,6 @@ vendor.xiaomi.hardware.tidaservice::ITidaService       u:object_r:hal_tidaservic
+ vendor.xiaomi.hardware.vsimapp::IVSIMService       u:object_r:hal_vsimapp_hwservice:s0
+ vendor.xiaomi.hardware.otrpagent::IOTrPAgent        u:object_r:hal_otrpagent_hwservice:s0
+ vendor.xiaomi.hardware.midevauth::IMidevauthService       u:object_r:hal_midevauth_hwservice:s0
+-vendor.xiaomi.hardware.campostproc::IMiPostProcService       u:object_r:vendor_hal_camerapostproc_xiaomi_hwservice:s0
+-vendor.xiaomi.hardware.bgservice::IBGService                 u:object_r:vendor_hal_camerapostproc_xiaomi_hwservice:s0
+ com.qxwz.account::IQxwzAccount        u:object_r:vendor_qx_oss_hwservice:s0
+ vendor.xiaomi.hardware.displayfeature::IDisplayFeature       u:object_r:vendor_hal_displayfeature_xiaomi_hwservice:s0
+ vendor.xiaomi.hardware.mimd::IMimd   u:object_r:hal_mimd_hwservice:s0
+diff --git a/sepolicy/hyperos/hyperos.te b/sepolicy/hyperos/hyperos.te
+index b68b844..3baad2b 100644
+--- a/sepolicy/hyperos/hyperos.te
++++ b/sepolicy/hyperos/hyperos.te
+@@ -203,9 +203,6 @@ attribute vendor_hal_mwqemadapter_qti_server;
+ attribute vendor_hal_systemhelper;
+ attribute vendor_hal_systemhelper_client;
+ attribute vendor_hal_systemhelper_server;
+-attribute hal_dms;
+-attribute hal_dms_client;
+-attribute hal_dms_server;
+ attribute hal_touchfeature_xiaomi;
+ attribute hal_touchfeature_xiaomi_client;
+ attribute hal_touchfeature_xiaomi_server;
+@@ -297,9 +294,6 @@ attribute hal_misight_client;
+ type uwb_vendor_data_file;
+ type uwb_data_file;
+ type vendor_video_feature_prop;
+-type hal_dms_default;
+-type hal_dms_default_exec;
+-type hal_dms_hwservice;
+ type vendor_mipp_device;
+ type proc_tp_selftest;
+ type proc_tp_file;
+@@ -323,8 +317,6 @@ type tpevent;
+ type tpevent_exec;
+ type vendor_dolbyv_prop;
+ type dsv_service;
+-type vendorcodec;
+-type vendorcodec_exec;
+ type vendor_atfwd;
+ type vendor_atfwd_exec;
+ type vendor_chre;
+@@ -1031,8 +1023,6 @@ type sys_thermal_wifi_limit;
+ type sys_thermal_flash_state;
+ type sys_thermal_max_brightness;
+ type vendor_thermal_normal_prop;
+-type mi_thermald;
+-type mi_thermald_exec;
+ type hal_mfidoca_default;
+ type hal_mfidoca_default_exec;
+ type hal_mfidoca_hwservice;
+@@ -1085,7 +1075,6 @@ type data_log_misight_file;
+ type mqsas_data_file;
+ type vendor_sysfs_i2c_flash;
+ type sysfs_dma_pool;
+-type vendor_hal_camerapostproc_xiaomi_hwservice;
+ type vendor_qx_oss_hwservice;
+ type vendor_nfc_mi_prop;
+ type vendor_camera_sensor_prop;
+@@ -6792,13 +6781,6 @@ typeattribute vendor_hal_embmssl_qti vendor_hal_embmssl;
+ typeattribute vendor_embmssl_app vendor_hal_embmssl_client;
+ typeattribute vendor_hal_embmssl_qti vendor_hal_embmssl_server;
+ typeattribute vendor_dspservice vendor_hal_dspmanager;
+-typeattribute shell vendor_hal_dspmanager_client;
+-typeattribute untrusted_app vendor_hal_dspmanager_client;
+-typeattribute untrusted_app_32 vendor_hal_dspmanager_client;
+-typeattribute untrusted_app_34 vendor_hal_dspmanager_client;
+-typeattribute untrusted_app_29 vendor_hal_dspmanager_client;
+-typeattribute untrusted_app_27 vendor_hal_dspmanager_client;
+-typeattribute untrusted_app_25 vendor_hal_dspmanager_client;
+ typeattribute vendor_hal_neuralnetworks_default vendor_hal_dspmanager_client;
+ typeattribute vendor_dspservice vendor_hal_dspmanager_server;
+ typeattribute vendor_diag-router vendor_hal_diaghal;
+@@ -6852,12 +6834,6 @@ typeattribute priv_app_36 vendor_hal_qspmhal_client;
+ typeattribute radio vendor_hal_qspmhal_client;
+ typeattribute system_app vendor_hal_qspmhal_client;
+ typeattribute system_server vendor_hal_qspmhal_client;
+-typeattribute untrusted_app vendor_hal_qspmhal_client;
+-typeattribute untrusted_app_32 vendor_hal_qspmhal_client;
+-typeattribute untrusted_app_34 vendor_hal_qspmhal_client;
+-typeattribute untrusted_app_29 vendor_hal_qspmhal_client;
+-typeattribute untrusted_app_27 vendor_hal_qspmhal_client;
+-typeattribute untrusted_app_25 vendor_hal_qspmhal_client;
+ typeattribute vendor_hal_perf_default vendor_hal_qspmhal_client;
+ typeattribute vendor_hal_qspmhal_default vendor_hal_qspmhal_server;
+ typeattribute vendor_hal_qesdhal_default vendor_hal_qesdhal;
+@@ -6887,12 +6863,6 @@ typeattribute vendor_hal_iop_default vendor_hal_iop_server;
+ typeattribute vendor_hal_soter_qti vendor_hal_soter;
+ typeattribute system_app vendor_hal_soter_client;
+ typeattribute tee vendor_hal_soter_client;
+-typeattribute untrusted_app vendor_hal_soter_client;
+-typeattribute untrusted_app_32 vendor_hal_soter_client;
+-typeattribute untrusted_app_34 vendor_hal_soter_client;
+-typeattribute untrusted_app_29 vendor_hal_soter_client;
+-typeattribute untrusted_app_27 vendor_hal_soter_client;
+-typeattribute untrusted_app_25 vendor_hal_soter_client;
+ typeattribute vendor_hal_soter_qti vendor_hal_soter_server;
+ typeattribute vendor_hal_sensorscalibrate_qti_default vendor_hal_sensorscalibrate_qti;
+ typeattribute system_app vendor_hal_sensorscalibrate_qti_client;
+@@ -7033,31 +7003,13 @@ typeattribute hal_mfidoca_default hal_mfidoca;
+ typeattribute hal_mfidoca_default hal_mfidoca_server;
+ typeattribute hal_mlipay_default hal_mlipay;
+ typeattribute hal_mlipay_default hal_mlipay_server;
+-typeattribute untrusted_app hal_mlipay_client;
+-typeattribute untrusted_app_32 hal_mlipay_client;
+-typeattribute untrusted_app_34 hal_mlipay_client;
+-typeattribute untrusted_app_29 hal_mlipay_client;
+-typeattribute untrusted_app_27 hal_mlipay_client;
+-typeattribute untrusted_app_25 hal_mlipay_client;
+ typeattribute hal_mtdservice_default hal_mtdservice;
+ typeattribute hal_mtdservice_default hal_mtdservice_server;
+ typeattribute hal_tidaservice_default hal_tidaservice;
+ typeattribute hal_tidaservice_default hal_tidaservice_server;
+-typeattribute untrusted_app hal_tidaservice_client;
+-typeattribute untrusted_app_32 hal_tidaservice_client;
+-typeattribute untrusted_app_34 hal_tidaservice_client;
+-typeattribute untrusted_app_29 hal_tidaservice_client;
+-typeattribute untrusted_app_27 hal_tidaservice_client;
+-typeattribute untrusted_app_25 hal_tidaservice_client;
+ typeattribute hal_vsimapp_default hal_vsimapp;
+ typeattribute hal_vsimapp_default hal_vsimapp_server;
+ typeattribute hal_otrpagent_default hal_otrpagent;
+-typeattribute untrusted_app hal_otrpagent_client;
+-typeattribute untrusted_app_32 hal_otrpagent_client;
+-typeattribute untrusted_app_34 hal_otrpagent_client;
+-typeattribute untrusted_app_29 hal_otrpagent_client;
+-typeattribute untrusted_app_27 hal_otrpagent_client;
+-typeattribute untrusted_app_25 hal_otrpagent_client;
+ typeattribute hal_otrpagent_default hal_otrpagent_server;
+ typeattribute hal_midevauth_default hal_midevauth;
+ typeattribute hal_midevauth_default hal_midevauth_server;
+@@ -7310,7 +7262,6 @@ allow hal_graphics_composer_default hal_graphics_composer_default_exec:file { re
+ dontaudit init hal_graphics_composer_default:process { noatsecure };
+ allow init hal_graphics_composer_default:process { siginh rlimitinh };
+ type_transition init hal_graphics_composer_default_exec:process hal_graphics_composer_default;
+-type_transition hal_graphics_composer_default tmpfs:file hal_graphics_composer_server_tmpfs;
+ allow hal_graphics_composer_default hal_graphics_composer_server_tmpfs:file { read write getattr map };
+ dontaudit hal_graphics_composer_default unlabeled:dir { search };
+ allow init hal_health_default_exec:file { read getattr map execute open };
+@@ -8106,30 +8057,30 @@ allow vendor_diag-router self:capability { kill };
+ allow vendor_diag-router su:process { signal };
+ allow { domain -coredomain -hal_configstore -vendor_init } vendor_diag-router:unix_stream_socket { connectto };
+ allow domain vendor_gralloc_prop:file { read getattr map open };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_soc:dir { ioctl read getattr lock open watch watch_reads search };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_soc:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_soc:lnk_file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_esoc:dir { ioctl read getattr lock open watch watch_reads search };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_esoc:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_esoc:lnk_file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_ssr:dir { ioctl read getattr lock open watch watch_reads search };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_ssr:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -untrusted_app_all -isolated_app } vendor_sysfs_ssr:lnk_file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -isolated_app } sysfs_thermal:dir { ioctl read getattr lock open watch watch_reads search };
+-allow { domain -isolated_app } sysfs_thermal:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -isolated_app } sysfs_thermal:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_soc:dir { ioctl read getattr lock open watch watch_reads search };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_soc:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_soc:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_esoc:dir { ioctl read getattr lock open watch watch_reads search };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_esoc:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_esoc:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_ssr:dir { ioctl read getattr lock open watch watch_reads search };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_ssr:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -untrusted_app_all -isolated_app_all } vendor_sysfs_ssr:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } sysfs_thermal:dir { ioctl read getattr lock open watch watch_reads search };
++allow { domain -isolated_app_all } sysfs_thermal:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } sysfs_thermal:lnk_file { ioctl read getattr lock map open watch watch_reads };
+ allow untrusted_app_all vendor_sysfs_esoc:dir { search };
+ allow untrusted_app_all vendor_sysfs_soc:dir { search };
+ allow untrusted_app_all vendor_sysfs_ssr:dir { search };
+-allow { domain -isolated_app } vendor_sysfs_public:dir { ioctl read getattr lock open watch watch_reads search };
+-allow { domain -isolated_app } vendor_sysfs_public:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -isolated_app } vendor_sysfs_public:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } vendor_sysfs_public:dir { ioctl read getattr lock open watch watch_reads search };
++allow { domain -isolated_app_all } vendor_sysfs_public:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } vendor_sysfs_public:lnk_file { ioctl read getattr lock map open watch watch_reads };
+ allow domain vendor_public_vendor_default_prop:file { read getattr map open };
+ dontaudit domain kernel:system { module_request };
+ allow domain vendor_security_patch_level_prop:file { read getattr map open };
+-allow { domain -isolated_app } vendor_sysfs_kgsl:dir { search };
+-allow { domain -isolated_app } vendor_sysfs_kgsl_gpu_model:file { ioctl read getattr lock map open watch watch_reads };
+-allow { domain -isolated_app } vendor_sysfs_kgsl_gpubusy:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } vendor_sysfs_kgsl:dir { search };
++allow { domain -isolated_app_all } vendor_sysfs_kgsl_gpu_model:file { ioctl read getattr lock map open watch watch_reads };
++allow { domain -isolated_app_all } vendor_sysfs_kgsl_gpubusy:file { ioctl read getattr lock map open watch watch_reads };
+ dontaudit vendor_qti_init_shell self:capability { dac_override };
+ dontaudit vendor_modprobe proc_cmdline:file { read };
+ allow init vendor_dspservice_exec:file { read getattr map execute open };
+@@ -9192,6 +9143,7 @@ allow vendor_qti_init_shell vendor_wifi_prop:property_service { set };
+ allow vendor_qti_init_shell vendor_wifi_prop:file { read getattr map open };
+ allow vendor_qti_init_shell proc_meminfo:file { ioctl read getattr lock map open watch watch_reads };
+ allow vendor_qti_init_shell vendor_sysfs_suspend:file { write lock append map open };
++allow vendor_qti_init_shell sysfs_mem_sleep:file { write lock append map open };
+ allow vendor_qti_init_shell sysfs_wake_lock:file { ioctl read write getattr lock append map open watch watch_reads };
+ allow vendor_qti_init_shell self:capability2 { block_suspend };
+ allow vendor_qti_init_shell self:cap2_userns { block_suspend };
+@@ -9923,7 +9875,6 @@ allow vendor_sensors_qti vendor_sensors_vendor_data_file:fifo_file { ioctl read
+ allow vendor_sensors_qti vendor_sysfs_slpi:dir { search };
+ allow vendor_sensors_qti vendor_sysfs_slpi:file { getattr };
+ allow shell vendor_sysfs_kgsl_shell:file { ioctl read write getattr lock append map open watch watch_reads };
+-allow shell bluetooth_prop:property_service { set };
+ allow init vendor_shsusrd_exec:file { read getattr map execute open };
+ allow init vendor_shsusrd:process { transition };
+ allow vendor_shsusrd vendor_shsusrd_exec:file { read getattr map execute open entrypoint };
+@@ -10205,6 +10156,7 @@ allow vendor_tzas_app app_api_service:service_manager { find };
+ allow vendor_tzas_app vendor_hal_perf_hwservice:hwservice_manager { find };
+ allow ueventd vendor_sysfs_bond0:file { ioctl read write getattr lock append map open watch watch_reads };
+ allow ueventd vendor_sysfs_usb_c:file { write lock append map open };
++allow ueventd sysfs_typec:file { write lock append map open };
+ allow ueventd { sysfs_type sysfs_leds sysfs_net vendor_sysfs_battery_supply vendor_sysfs_graphics vendor_sysfs_kgsl vendor_sysfs_scsi_host vendor_sysfs_usb_supply vendor_sysfs_usbpd_device vendor_sysfs_data -usermodehelper }:file { write lock append map open };
+ allow ueventd firmware_file:dir { search };
+ allow ueventd firmware_file:file { ioctl read getattr lock map open watch watch_reads };
+@@ -11376,8 +11328,11 @@ allow vendor_hal_usb_qti vendor_usb_prop:file { read getattr map open };
+ allow vendor_hal_usb_qti configfs:file { ioctl read write create getattr setattr lock append map unlink rename open watch watch_reads };
+ allow vendor_hal_usb_qti functionfs:dir { ioctl read getattr lock open watch watch_reads search };
+ allow vendor_hal_usb_qti vendor_sysfs_usb_c:dir { ioctl read getattr lock open watch watch_reads search };
++allow vendor_hal_usb_qti sysfs_typec:dir { ioctl read getattr lock open watch watch_reads search };
+ allow vendor_hal_usb_qti vendor_sysfs_usb_c:lnk_file { ioctl read getattr lock map open watch watch_reads };
++allow vendor_hal_usb_qti sysfs_typec:lnk_file { ioctl read getattr lock map open watch watch_reads };
+ allow vendor_hal_usb_qti vendor_sysfs_usb_c:file { ioctl read write getattr lock append map open watch watch_reads };
++allow vendor_hal_usb_qti sysfs_typec:file { ioctl read write getattr lock append map open watch watch_reads };
+ allow vendor_hal_usb_qti vendor_sysfs_usb_node:dir { ioctl read getattr lock open watch watch_reads search };
+ allow vendor_hal_usb_qti vendor_sysfs_usb_node:file { ioctl read write getattr lock append map open watch watch_reads };
+ allow vendor_hal_usb_qti vendor_sysfs_battery_supply:dir { ioctl read getattr lock open watch watch_reads search };
+@@ -12895,10 +12850,6 @@ allow init vendor-qti-testscripts:process { transition };
+ allow vendor-qti-testscripts vendor_shell_exec:file { read getattr map execute open entrypoint };
+ dontaudit init vendor-qti-testscripts:process { noatsecure };
+ allow init vendor-qti-testscripts:process { siginh rlimitinh };
+-allow domain vendor-qti-testscripts:fd { use };
+-allow { domain -app_zygote -mediaextractor -hal_configstore_default -mediacodec } vendor-qti-testscripts:unix_stream_socket { read write getattr getopt shutdown };
+-allow domain vendor-qti-testscripts:fifo_file { write getattr };
+-allow domain vendor-qti-testscripts:process { sigchld };
+ allow radio vendor_sysfs_diag:dir { ioctl read getattr lock open watch watch_reads search };
+ allow radio vendor_sysfs_diag:file { ioctl read getattr lock map open watch watch_reads };
+ allow radio vendor_sysfs_diag:lnk_file { ioctl read getattr lock map open watch watch_reads };
+@@ -13220,8 +13171,6 @@ allow tee vendor_mfp-daemon_data_file:dir { ioctl read write create getattr seta
+ allow tee vendor_mfp-daemon_data_file:file { ioctl read write create getattr setattr lock append map unlink rename open watch watch_reads };
+ allow untrusted_app_30 vendor_fp_prop:file { read getattr map open };
+ allow untrusted_app_29 vendor_fp_prop:file { read getattr map open };
+-allow { untrusted_app untrusted_app_32 untrusted_app_34 } goodix_fingerprint_service:service_manager { find };
+-allow untrusted_app_29 goodix_fingerprint_service:service_manager { find };
+ allow vendor_hal_perf_default vendor_mfp-daemon:dir { search };
+ allow vendor_hal_perf_default vendor_mfp-daemon:file { read };
+ allow vendor_hal_perf_default hal_graphics_composer:dir { search };
+@@ -14606,11 +14555,8 @@ allow system_server vendor_diag-router:process { getsched setsched };
+ allow system_server logd:process { getsched setsched };
+ allow system_server vendor_wcnss_service:process { getsched setsched };
+ allow { untrusted_app untrusted_app_32 untrusted_app_34 } vendor_audio_prop:file { read getattr map open };
+-allow { untrusted_app untrusted_app_32 untrusted_app_34 } sound_device:chr_file { ioctl read write getattr lock append map open watch watch_reads };
+ allow untrusted_app_27 vendor_audio_prop:file { read getattr map open };
+-allow untrusted_app_27 sound_device:chr_file { ioctl read write getattr lock append map open watch watch_reads };
+ allow untrusted_app_29 vendor_audio_prop:file { read getattr map open };
+-allow untrusted_app_29 sound_device:chr_file { ioctl read write getattr lock append map open watch watch_reads };
+ allow untrusted_app_30 vendor_audio_prop:file { read getattr map open };
+ allow untrusted_app_31 vendor_audio_prop:file { read getattr map open };
+ allow init wdsdaemon_exec:file { read getattr map execute open };
+@@ -16031,4 +15977,3 @@ type_transition vendor_qtidataservices_app vendor_qtidataservices_app:anon_inode
+ type_transition vendor_poweroffalarm_app vendor_poweroffalarm_app:anon_inode vendor_poweroffalarm_app_userfaultfd "[userfaultfd]";
+ type_transition vendor_imshelper_app vendor_imshelper_app:anon_inode vendor_imshelper_app_userfaultfd "[userfaultfd]";
+ type_transition vendor_embmssl_app vendor_embmssl_app:anon_inode vendor_embmssl_app_userfaultfd "[userfaultfd]";
+-type_transition hal_wifi_supplicant_default wifi_data_file:dir wpa_socket "sockets";
+diff --git a/sepolicy/hyperos/vendor_qtelephony.te b/sepolicy/hyperos/vendor_qtelephony.te
+new file mode 100644
+index 0000000..03b0d7a
+--- /dev/null
++++ b/sepolicy/hyperos/vendor_qtelephony.te
+@@ -0,0 +1,8 @@
++binder_call(vendor_qtelephony, vendor_hal_imsrtp)
++binder_call(vendor_hal_imsrtp, vendor_qtelephony)
++binder_call(vendor_atfwd, vendor_qtelephony)
++allow vendor_qtelephony vendor_hal_imsrtp_hwservice:hwservice_manager find;
++get_prop(vendor_qtelephony, vendor_audio_prop)
++get_prop(vendor_qtelephony, vendor_ims_prop)
++get_prop(vendor_qtelephony, vendor_radio_prop)
++get_prop(vendor_qtelephony, vendor_video_prop)
+diff --git a/sepolicy/system_ext/private/property_contexts b/sepolicy/system_ext/private/property_contexts
+new file mode 100644
+index 0000000..77370ac
+--- /dev/null
++++ b/sepolicy/system_ext/private/property_contexts
+@@ -0,0 +1 @@
++persist.sys.pe.touch_high_polling_rate u:object_r:pe_touch_polling_prop:s0 exact bool
+diff --git a/sepolicy/system_ext/private/seapp_contexts b/sepolicy/system_ext/private/seapp_contexts
+new file mode 100644
+index 0000000..f3d6ef2
+--- /dev/null
++++ b/sepolicy/system_ext/private/seapp_contexts
+@@ -0,0 +1,3 @@
++user=_app seinfo=platform isPrivApp=true name=org.codeaurora.ims domain=vendor_qtelephony type=app_data_file levelFrom=all
++user=_app seinfo=platform name=com.qti.phone domain=vendor_qtelephony type=app_data_file levelFrom=all
++user=_app seinfo=platform name=com.qualcomm.qti.telephonyservice domain=vendor_qtelephony type=app_data_file levelFrom=all
+diff --git a/sepolicy/system_ext/private/system_app.te b/sepolicy/system_ext/private/system_app.te
+new file mode 100644
+index 0000000..42e2f2e
+--- /dev/null
++++ b/sepolicy/system_ext/private/system_app.te
+@@ -0,0 +1 @@
++set_prop(system_app, pe_touch_polling_prop)
+diff --git a/sepolicy/system_ext/private/vendor_qtelephony.te b/sepolicy/system_ext/private/vendor_qtelephony.te
+new file mode 100644
+index 0000000..95bf7ea
+--- /dev/null
++++ b/sepolicy/system_ext/private/vendor_qtelephony.te
+@@ -0,0 +1,15 @@
++typeattribute vendor_qtelephony coredomain;
++app_domain(vendor_qtelephony)
++net_domain(vendor_qtelephony)
++hal_client_domain(vendor_qtelephony, hal_telephony)
++allow vendor_qtelephony {
++    app_api_service
++    audioserver_service
++    cameraserver_service
++    drmserver_service
++    mediaextractor_service
++    mediametrics_service
++    mediaserver_service
++    radio_service
++    system_api_service
++}:service_manager find;
+diff --git a/sepolicy/system_ext/public/property.te b/sepolicy/system_ext/public/property.te
+new file mode 100644
+index 0000000..86d9afe
+--- /dev/null
++++ b/sepolicy/system_ext/public/property.te
+@@ -0,0 +1 @@
++system_restricted_prop(pe_touch_polling_prop)
+diff --git a/sepolicy/system_ext/public/vendor_qtelephony.te b/sepolicy/system_ext/public/vendor_qtelephony.te
+new file mode 100644
+index 0000000..2a10be9
+--- /dev/null
++++ b/sepolicy/system_ext/public/vendor_qtelephony.te
+@@ -0,0 +1 @@
++type vendor_qtelephony, domain;
+diff --git a/sepolicy/vendor/touch_polling.te b/sepolicy/vendor/touch_polling.te
+index 1510ab8..7e8d4ee 100644
+--- a/sepolicy/vendor/touch_polling.te
++++ b/sepolicy/vendor/touch_polling.te
+@@ -6,8 +6,8 @@ init_daemon_domain(touch_polling)
+ type vendor_sysfs_touch_report_rate, sysfs_type, fs_type;
+ type vendor_sysfs_touch_suspend_state, sysfs_type, fs_type;
+ 
+-# The choice of Settings: persist.sys.pe.touch_high_polling_rate (persist.sys., system_prop).
+-get_prop(touch_polling, system_prop)
++# The choice of Settings: persist.sys.pe.touch_high_polling_rate (pe_touch_polling_prop).
++get_prop(touch_polling, pe_touch_polling_prop)
+ 
+ # switch_report_rate of goodix_core, and the suspend state of xiaomi_touch it waits on.
+ allow touch_polling vendor_sysfs_touch_report_rate:file rw_file_perms;
