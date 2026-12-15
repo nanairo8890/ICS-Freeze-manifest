@@ -1,100 +1,48 @@
-# PixelExperience-Reborn — Android 17 (source staging)
+<div align="center">
 
-This branch is an **independent AOSP Android 17 bring-up**, based on the immutable
-official `android-17.0.0_r1` source graph. It is **not** a completed ROM,
-a supported device build, or an OTA/recovery release.
+<img src="icsfreeze-icon.png" alt="ICS Freeze by Nanairo8890" width="280">
 
-**Source branch:** `port/a17-aosp17-manifest-20261102`. The historical
-`seventeen` PixelExperience branches and original PE snippets are kept for
-review; most are **not** Android 17-compatible and must not be imported blindly.
+# ICS Freeze: PixelExperience Reborn Edition by Nanairo8890
 
-## Source-only checkout
+**POCO F5 Pro / Redmi K60** · `mondrian` · Snapdragon 8+ Gen 1 · **Android 17**
 
-Use the reviewed Android 17 manifest, not the old PixelExperience Android 14
-`fourteen` branch:
+**Base developer:** [LF52406](https://github.com/LF52406)
 
-```bash
-mkdir -p pe-reborn-a17 && cd pe-reborn-a17
-repo init -u https://github.com/PixelExperience-Reborn/manifest \
-  -b port/a17-aosp17-manifest-20261102 \
-  -m default.xml --no-clone-bundle
-repo manifest -o resolved.xml
-```
+</div>
 
-The working `default.xml` is an **include-only entrypoint** to
-`aosp17_pe_p2_kernel_configs.xml` (the last audited, immutable-source-pin
-profile). It resolves the official AOSP17 baseline and reviewed PE source
-forks **without auto-loading unported CAF HALs, historical PE app overrides,
-or Xiaomi device trees**.
+---
 
-To examine one earlier compatibility step, use its explicit profile:
+> [!NOTE]
+> This is the source manifest of the PixelExperience Reborn edition of **ICS Freeze**, made by
+> **Nanairo8890** with LF52406's permission. ICS Freeze brings the look of Android 4.0 Ice Cream
+> Sandwich and CyanogenMod 9 to Android 17.
+>
+> The base is **[PixelExperience Reborn](https://github.com/PixelExperience-Reborn)** by LF52406: the
+> Android 17 bring-up, the mondrian device trees, the kernel and the fixes are that project's work.
+> The official source is at
+> [PixelExperience-Reborn/manifest](https://github.com/PixelExperience-Reborn/manifest).
+>
+> Report problems with this edition to Nanairo8890, not to LF52406.
 
-```bash
-repo init -u https://github.com/PixelExperience-Reborn/manifest \
-  -b port/a17-aosp17-manifest-20261102 \
-  -m aosp17_pe_p2_ril.xml --no-clone-bundle
-repo manifest -o resolved.xml
-```
+> [!IMPORTANT]
+> **Work in progress.** This edition has not been built or booted yet, and there are no downloads.
 
-Before running any full sync on a properly provisioned Linux build machine,
-first review the source profile, dependencies, required disk space and
-applicable AOSP proprietary-component restrictions. If needed for validation,
-use ordinary `repo sync -c -j4 --no-clone-bundle`; **do not** use
-`--force-sync` against an existing development checkout without a backup.
+## Source
 
-## Verification (source graph, not device)
-
-From this manifest repository:
+| File | What it is |
+|:--|:--|
+| `icsfreeze.xml` | Entry point of this edition. For now it is LF52406's mondrian source, unchanged |
+| `aosp17_pe_mondrian_build.xml` | LF52406's Android 17 manifest for mondrian |
+| [`docs/README-PixelExperience-Reborn.md`](docs/README-PixelExperience-Reborn.md) | Original README of the base |
 
 ```bash
-python3 tools/validate_aosp17_base_profiles.py
-python3 tools/validate_135_repository_matrix.py
+repo init -u https://github.com/nanairo8890/ICS-Freeze-manifest -b icsfreeze -m icsfreeze.xml --no-clone-bundle
+repo sync -c -j4 --no-clone-bundle
 ```
 
-These are offline structural tests, not a replacement for official `repo`,
-full `repo sync`, Soong/Make, CTS/VTS, enforcing SELinux, VINTF,
-device boot or radio/camera/graphics validation. The 25 current staged
-profiles deliberately exclude mondrian device and proprietary vendor sources;
-there is **no valid `lunch` target or ROM build command advertised here**.
+## Credits
 
-The upstream Android 17 reference is `aosp17_reference.xml`. The old
-`snippets/pixel*.xml` files are retained as a PE feature and repository
-migration inventory; they must not be automatically applied to the default
-Android 17 graph.
-
-## Technical records
-
-- [AOSP17 staged source profiles](docs/ANDROID_17_BOOTSTRAP_PROFILES.md)
-- [135-repository porting matrix](docs/ANDROID_17_135_REPOSITORY_PORT_MATRIX.md)
-- [Current manifest entrypoint/ownership audit](docs/ANDROID_17_MANIFEST_ENTRYPOINT_AUDIT.md)
-- [Mondrian native device bring-up plan](docs/ANDROID_17_MONDRIAN_NATIVE_DEVICE_TREE_PLAN.md)
-
-**Change policy:** maintain original Git histories, isolate every AOSP17 port,
-review single source owners and conflicts, keep incomplete sources outside the
-default graph, and require real build/boot tests before declaring readiness.
-
-## Real aosp_mondrian build on ServerHive (opt-in)
-
-`aosp17_pe_mondrian_build.xml` extends `aosp17_pe_mondrian_source_audit.xml`
-with the current bring-up heads of the mondrian device trees and of the
-kernel, external modules and device trees that the kernel CI built and
-verified together. `.github/workflows/aosp17-mondrian-build.yml` (manual
-dispatch only) runs `tools/aosp17_mondrian_build.sh` on the project's own
-ServerHive runner: pinned `repo` launcher, persistent source tree next to the
-runner work directories, `repo sync`, `lunch aosp_mondrian-<release>-<variant>` (release `cp2a` by default)
-and then `m nothing` (stage `graph`, full Soong/Kati analysis),
-`m vendorimage` or `m`. Logs are kept as a workflow artifact.
-`tools/check_mondrian_build_profile.py` checks the profile structure.
-
-Qualcomm source HALs, `vendor/xiaomi/*` and `hardware/xiaomi` are added to
-this profile one at a time, each validated by this build.
-
-### Linux 5.10 and Android 17
-
-Checked at the official `android-17.0.0_r1` sources: the framework
-compatibility matrix for vendor FCM level 7 lists `kernel_config_t_5.10` and
-`kernel_config_t_5.15` (`hardware/interfaces/compatibility_matrices/Android.bp`),
-and `kernel/configs` carries `t/android-5.10`. A level-7 vendor with a 5.10
-kernel, which is what mondrian uses, is therefore a valid Android 17 r1
-configuration. Later quarterly releases may drop level 7; that is a future
-risk, not a blocker for 17.0.0_r1.
+- [LF52406](https://github.com/LF52406) and [PixelExperience Reborn](https://github.com/PixelExperience-Reborn): Android 17 base, device trees and kernel for mondrian
+- [PixelExperience](https://github.com/PixelExperience): the original project
+- [LineageOS](https://github.com/LineageOS) and CyanogenMod
+- [Android Open Source Project](https://source.android.com)

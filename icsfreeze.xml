@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- ICS Freeze, PixelExperience Reborn Edition.
+       LF52406's Android 17 source for mondrian, unchanged. Forks that ICS Freeze
+       modifies will replace their projects here, one at a time. -->
+  <include name="aosp17_pe_mondrian_build.xml" />
+</manifest>
